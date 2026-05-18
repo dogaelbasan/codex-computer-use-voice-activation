@@ -1,14 +1,14 @@
 # Codex Voice Activation
 
-This is a local macOS voice listener for sending commands to the active Codex desktop app/thread.
+A local-only macOS voice activation bridge for Codex Computer Use, powered by Whisper.
 
-The browser-button prototype is now only a debug UI. The primary workflow is:
+The daemon listens for spoken commands in this form:
 
-```bash
-python3 voice_daemon.py
+```text
+codex ... over
 ```
 
-The daemon continuously listens for `codex`, records until it hears `over`, then submits the captured command to Codex with this required prefix:
+It transcribes the command locally with Whisper, removes the wake word and stop word, then sends the result to the active Codex thread with this required prefix:
 
 ```text
 @Computer Use computer use to complete this task:
@@ -17,107 +17,98 @@ The daemon continuously listens for `codex`, records until it hears `over`, then
 Example:
 
 ```text
-Spoken:    codex open Chrome and search for latest OpenAI Codex docs over
-Submitted: @Computer Use computer use to complete this task: open chrome and search for latest openai codex docs
+Spoken:    codex open Notes and create a note called voice test over
+Submitted: @Computer Use computer use to complete this task: open notes and create a note called voice test
 ```
 
-## Requirements
+No audio is intentionally sent to cloud speech APIs. Google/cloud fallback is disabled. Codex must already have Computer Use installed/configured and macOS permissions granted.
 
-- macOS
-- Python 3.9+
-- Codex desktop app running
-- Codex Computer Use plugin installed
-- `speech_recognition` plus a microphone backend for native listening
-- Microphone permission for Terminal/Python
-- Accessibility permission for Terminal/Python so it can paste into Codex
-- Screen Recording and Accessibility permissions for Codex itself, so Computer Use can operate the Mac
+## Installation
 
-Install the Python microphone dependencies if needed:
+Install system audio support:
 
 ```bash
-python3 -m pip install SpeechRecognition PyAudio
+brew install ffmpeg
 ```
 
-`voice_daemon.py --engine auto` prefers local Whisper or PocketSphinx if those packages are installed, then falls back to SpeechRecognition's Google recognizer. No API keys or secrets are stored by this project.
-
-## Run
+Install Python dependencies:
 
 ```bash
-python3 voice_daemon.py
+python3 -m pip install SpeechRecognition PyAudio openai-whisper soundfile
 ```
 
-## Hands-free usage
-
-Run the daemon once, then say `codex ... over` without touching the keyboard or mouse:
+If `soundfile` fails to install or import:
 
 ```bash
-python3 voice_daemon.py --hands-free
-python3 voice_daemon.py --hands-free --hands-free-send-mode paste-cmd-enter
+brew install libsndfile
+python3 -m pip install soundfile
 ```
 
-Hands-free mode activates Codex, pastes the final `@Computer Use computer use...` prompt, and submits it automatically. It requires:
+## Usage
 
-- Codex app installed and allowed by macOS permissions
-- Correct Codex thread open
-- Terminal Accessibility permission
-- Codex Computer Use permissions already configured
+Start hands-free listening with Whisper:
 
-## Background listening and minimized Codex
+```bash
+python3 voice_daemon.py --hands-free --engine whisper
+```
 
-Terminal does not need to stay focused after the daemon starts. The Python process keeps listening through the microphone while you work in Safari, Chrome, Notes, or another app. When the wake word is detected, the script restores Codex only long enough to paste and submit the prompt.
+Then say:
 
-In hands-free mode the script tries to restore Codex if it is minimized. It will launch/reopen Codex, activate it, set the Codex process frontmost, and attempt to clear `AXMinimized` on Codex windows before pasting.
+```text
+codex open Notes and create a note called voice test over
+```
 
-Required permissions:
+Dry-run test without microphone input:
+
+```bash
+python3 voice_daemon.py --dry-run --engine whisper --once-text "codex open Notes and create a note called dry run test over"
+```
+
+Hands-free live mode:
+
+```bash
+python3 voice_daemon.py --hands-free --engine whisper
+```
+
+## Local-Only Speech
+
+Whisper runs locally on your Mac. The daemon does not intentionally send audio to cloud speech APIs, and it does not fall back to Google/cloud recognizers.
+
+`--engine auto` is still available, but it only tries local engines. Whisper is the recommended and primary supported path. PocketSphinx remains available through `--engine sphinx` as a local fallback, but it is not the recommended default.
+
+## Permissions
+
+Grant these before relying on hands-free mode:
 
 - Terminal/Python: Microphone + Accessibility
 - Codex: Accessibility + Screen Recording
+- Codex Computer Use plugin/configuration must already be enabled
 
-If macOS blocks automation, re-toggle those permissions in System Settings, then restart Terminal and Codex.
+If macOS blocks automation, re-toggle the permissions in System Settings, then restart Terminal and Codex.
 
-Background-safe restore/paste/send test without using the microphone:
-
-```bash
-python3 voice_daemon.py --hands-free --once-text "codex open Notes and create a note called minimized codex test over"
-```
-
-Useful modes:
+## Debug Modes
 
 ```bash
-python3 voice_daemon.py --dry-run
-python3 voice_daemon.py --confirm-before-send
-python3 voice_daemon.py --dry-run --once-text "codex open notes and create a note called shopping list over"
-python3 voice_daemon.py --paste-only --once-text "codex open Notes and create a note called paste only test over"
-python3 voice_daemon.py --send-mode paste-enter
-python3 voice_daemon.py --send-mode paste-cmd-enter
-python3 voice_daemon.py --restore-target-window --send-mode paste-enter
+python3 voice_daemon.py --dry-run --engine whisper
+python3 voice_daemon.py --paste-only --engine whisper
+python3 voice_daemon.py --confirm-before-send --engine whisper
+python3 voice_daemon.py --send-mode paste-enter --engine whisper
+python3 voice_daemon.py --send-mode paste-cmd-enter --engine whisper
 ```
 
-Console states:
+- `--dry-run` prints the final Codex prompt without sending it.
+- `--paste-only` restores Codex and pastes the prompt without pressing Enter.
+- `--confirm-before-send` waits for Enter in the terminal before pasting/sending.
+- `--send-mode paste-enter` sends with Enter after paste.
+- `--send-mode paste-cmd-enter` sends with Command+Enter after paste.
 
-- `IDLE: listening for wake word`
-- `IDLE: listening in background for wake word`
-- `RECORDING: capturing command until "over"`
-- `SUBMITTING: restoring Codex and sending prompt`
-- `SUBMITTING: sending to Codex`
-- `DONE: command submitted`
-- `DONE` / `ERROR`
+## Known Limitations
 
-## Safety
-
-Use `--dry-run` to see the final Codex prompt without sending it.
-
-Use `--confirm-before-send` when running from a terminal if you want to press Enter before each command is sent.
-
-Use `--paste-only` or `--send-mode paste-only` if you want the helper to focus Codex and paste the final prompt without pressing Enter. The default mode is `paste-enter`; `paste-cmd-enter` is available for Codex input fields that require Command+Enter to send.
-
-The daemon refuses to automatically submit commands that appear to involve passwords, secrets, payments, purchases, or destructive system/file actions. It prints a manual fallback prompt instead.
-
-## What This Tool Can And Cannot Do
-
-This tool does not programmatically toggle Codex's internal Computer Use button or automate Codex's own Computer Use UI. It asks Codex to use Computer Use by submitting an `@Computer Use computer use...` prompt into the active thread.
-
-Codex must be installed and the intended thread should be available. If Codex cannot be restored or focused, the daemon prints the full manual fallback prompt.
+- Codex must be open or restorable by macOS automation.
+- The intended Codex thread should be available.
+- macOS permissions can block restore, paste, or send.
+- Whisper may use more CPU than cloud recognizers, but keeps recognition local.
+- The tool does not toggle Codex's internal Computer Use UI; it requests Computer Use by submitting the `@Computer Use computer use...` prompt.
 
 ## Optional LaunchAgent
 
@@ -127,29 +118,11 @@ A template is included at:
 launchagents/com.codex.voice-daemon.plist.template
 ```
 
-The template starts `voice_daemon.py --hands-free` at login.
-
-Install it for login startup:
-
-```bash
-mkdir -p ~/Library/LaunchAgents
-cp launchagents/com.codex.voice-daemon.plist.template ~/Library/LaunchAgents/com.codex.voice-daemon.plist
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.codex.voice-daemon.plist
-launchctl enable gui/$(id -u)/com.codex.voice-daemon
-```
-
-Logs:
-
-```text
-/tmp/codex-voice-daemon.log
-/tmp/codex-voice-daemon.err
-```
-
-For initial permission setup, run `python3 voice_daemon.py --confirm-before-send` from Terminal first. LaunchAgents do not provide an interactive terminal for confirmation prompts.
+The template starts `voice_daemon.py --hands-free` at login. Edit the template paths before installing it.
 
 ## Browser Debug UI
 
-The old browser workflow is still available for debugging:
+The old browser workflow is still available only for debugging:
 
 ```bash
 python3 server.py --dry-run
@@ -160,11 +133,3 @@ Then open:
 ```text
 http://127.0.0.1:8765
 ```
-
-Click **Start listening** and say:
-
-```text
-codex open Notes and create a note called shopping list over
-```
-
-The browser page should not be required for the normal workflow.

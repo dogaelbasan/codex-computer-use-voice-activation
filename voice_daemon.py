@@ -16,6 +16,11 @@ from server import SEND_MODES, build_codex_prompt, submit_to_codex
 WAKE_WORD = "codex"
 STOP_WORD = "over"
 DEFAULT_RECORD_TIMEOUT_SECONDS = 20.0
+LOCAL_ENGINE_SETUP = (
+    "Cloud speech recognition is disabled. Install a local engine such as Whisper or PocketSphinx.\n"
+    "Whisper: python3 -m pip install openai-whisper\n"
+    "PocketSphinx: python3 -m pip install pocketsphinx"
+)
 
 BLOCKED_COMMAND_PATTERNS = (
     (r"\b(password|passcode|2fa|two factor|otp|secret)\b", "passwords or secrets"),
@@ -202,6 +207,9 @@ def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
 
 
 def transcribe_audio(recognizer: object, audio: object, engine: str, language: str) -> str:
+    if engine == "google":
+        raise RuntimeError(LOCAL_ENGINE_SETUP)
+
     engines = [engine]
     if engine == "auto":
         engines = []
@@ -209,7 +217,8 @@ def transcribe_audio(recognizer: object, audio: object, engine: str, language: s
             engines.append("whisper")
         if importlib.util.find_spec("pocketsphinx") is not None:
             engines.append("sphinx")
-        engines.append("google")
+        if not engines:
+            raise RuntimeError(LOCAL_ENGINE_SETUP)
 
     last_error: Optional[Exception] = None
     for candidate in engines:
@@ -218,8 +227,6 @@ def transcribe_audio(recognizer: object, audio: object, engine: str, language: s
                 return recognizer.recognize_whisper(audio, language=language.split("-")[0])
             if candidate == "sphinx":
                 return recognizer.recognize_sphinx(audio, language=language)
-            if candidate == "google":
-                return recognizer.recognize_google(audio, language=language)
         except AttributeError as exc:
             last_error = exc
         except Exception as exc:  # SpeechRecognition exception classes are loaded dynamically.
@@ -332,7 +339,12 @@ def parse_args() -> argparse.Namespace:
         help="Disable target app restore before pasting.",
     )
     parser.add_argument("--app-name", default="Codex", help="macOS app name to focus. Default: Codex")
-    parser.add_argument("--engine", choices=("auto", "google", "sphinx", "whisper"), default="auto")
+    parser.add_argument(
+        "--engine",
+        default="auto",
+        metavar="{auto,sphinx,whisper}",
+        help="Local speech recognition engine. Default: auto",
+    )
     parser.add_argument("--language", default="en-US", help="Speech recognition language. Default: en-US")
     parser.add_argument("--device-index", type=int, default=None, help="Optional microphone device index.")
     parser.add_argument("--listen-timeout", type=float, default=1.0, help="Seconds to wait for speech chunks.")
@@ -351,6 +363,10 @@ def parse_args() -> argparse.Namespace:
         help="Process a supplied transcript once for dry-run testing without the microphone.",
     )
     args = parser.parse_args()
+    if args.engine in {"google", "cloud"}:
+        parser.error("Cloud speech recognition is disabled. Install a local engine such as Whisper or PocketSphinx.")
+    if args.engine not in {"auto", "sphinx", "whisper"}:
+        parser.error("argument --engine: choose from auto, sphinx, whisper")
     if args.hands_free:
         args.dry_run = False
         args.confirm_before_send = False
