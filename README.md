@@ -57,10 +57,29 @@ python3 voice_daemon.py --hands-free --hands-free-send-mode paste-cmd-enter
 
 Hands-free mode activates Codex, pastes the final `@Computer Use computer use...` prompt, and submits it automatically. It requires:
 
-- Codex app open
+- Codex app installed and allowed by macOS permissions
 - Correct Codex thread open
 - Terminal Accessibility permission
 - Codex Computer Use permissions already configured
+
+## Background listening and minimized Codex
+
+Terminal does not need to stay focused after the daemon starts. The Python process keeps listening through the microphone while you work in Safari, Chrome, Notes, or another app. When the wake word is detected, the script restores Codex only long enough to paste and submit the prompt.
+
+In hands-free mode the script tries to restore Codex if it is minimized. It will launch/reopen Codex, activate it, set the Codex process frontmost, and attempt to clear `AXMinimized` on Codex windows before pasting.
+
+Required permissions:
+
+- Terminal/Python: Microphone + Accessibility
+- Codex: Accessibility + Screen Recording
+
+If macOS blocks automation, re-toggle those permissions in System Settings, then restart Terminal and Codex.
+
+Background-safe restore/paste/send test without using the microphone:
+
+```bash
+python3 voice_daemon.py --hands-free --once-text "codex open Notes and create a note called minimized codex test over"
+```
 
 Useful modes:
 
@@ -71,13 +90,15 @@ python3 voice_daemon.py --dry-run --once-text "codex open notes and create a not
 python3 voice_daemon.py --paste-only --once-text "codex open Notes and create a note called paste only test over"
 python3 voice_daemon.py --send-mode paste-enter
 python3 voice_daemon.py --send-mode paste-cmd-enter
+python3 voice_daemon.py --restore-target-window --send-mode paste-enter
 ```
 
 Console states:
 
 - `IDLE: listening for wake word`
+- `IDLE: listening in background for wake word`
 - `RECORDING: capturing command until "over"`
-- `SUBMITTING: sending to Codex hands-free`
+- `SUBMITTING: restoring Codex and sending prompt`
 - `SUBMITTING: sending to Codex`
 - `DONE: command submitted`
 - `DONE` / `ERROR`
@@ -96,7 +117,7 @@ The daemon refuses to automatically submit commands that appear to involve passw
 
 This tool does not programmatically toggle Codex's internal Computer Use button or automate Codex's own Computer Use UI. It asks Codex to use Computer Use by submitting an `@Computer Use computer use...` prompt into the active thread.
 
-Codex must already be open. If Codex cannot be focused, the daemon prints the full manual fallback prompt.
+Codex must be installed and the intended thread should be available. If Codex cannot be restored or focused, the daemon prints the full manual fallback prompt.
 
 ## Optional LaunchAgent
 

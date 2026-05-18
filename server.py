@@ -23,6 +23,7 @@ class VoiceRequestHandler(SimpleHTTPRequestHandler):
     confirm_before_send = False
     app_name = "Codex"
     send_mode = "paste-enter"
+    restore_target_window = False
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
@@ -54,6 +55,7 @@ class VoiceRequestHandler(SimpleHTTPRequestHandler):
                 confirm_before_send=self.confirm_before_send,
                 app_name=self.app_name,
                 send_mode=self.send_mode,
+                restore_target_window=self.restore_target_window,
             )
         except RuntimeError as exc:
             self._send_json({"ok": False, "error": str(exc)}, status=500)
@@ -82,6 +84,8 @@ def submit_to_codex(
     confirm_before_send: bool = False,
     app_name: str = "Codex",
     send_mode: str = "paste-enter",
+    restore_target_window: bool = False,
+    hands_free: bool = False,
 ) -> None:
     """Submit a prompt to Codex, or print it in dry-run mode."""
     validate_send_mode(send_mode)
@@ -99,35 +103,66 @@ def submit_to_codex(
     if confirm_before_send:
         input("Press Enter to send, or Ctrl-C to cancel. ")
 
-    send_to_codex(prompt, app_name=app_name, send_mode=send_mode)
+    send_to_codex(
+        prompt,
+        app_name=app_name,
+        send_mode=send_mode,
+        restore_target_window=restore_target_window,
+        hands_free=hands_free,
+    )
 
 
-def send_to_codex(prompt: str, *, app_name: str = "Codex", send_mode: str = "paste-enter") -> None:
+def send_to_codex(
+    prompt: str,
+    *,
+    app_name: str = "Codex",
+    send_mode: str = "paste-enter",
+    restore_target_window: bool = False,
+    hands_free: bool = False,
+) -> None:
     """Paste a prompt into the Codex app and optionally send it."""
     validate_send_mode(send_mode)
     app_literal = _applescript_string(app_name)
     not_running_literal = _applescript_string(f"{app_name} is not running")
-    check_script = f"""
+
+    if hands_free:
+        print(f"TARGET_APP: {app_name}", flush=True)
+
+    if restore_target_window:
+        restore_target(prompt, app_name, app_literal, hands_free=hands_free)
+    else:
+        check_script = f"""
 tell application "System Events"
     if not (exists process {app_literal}) then error {not_running_literal}
 end tell
 """
-    check_result = subprocess.run(["osascript", "-e", check_script], capture_output=True, text=True)
-    if check_result.returncode != 0:
-        detail = check_result.stderr.strip() or check_result.stdout.strip() or "Unknown AppleScript error"
-        raise RuntimeError(
-            "Could not send the command to Codex. Make sure Codex is open and your "
-            "terminal has Accessibility permission.\n"
-            f"Manual fallback prompt:\n{prompt}\n"
-            f"Details: {detail}"
-        )
+        check_result = subprocess.run(["osascript", "-e", check_script], capture_output=True, text=True)
+        if check_result.returncode != 0:
+            detail = check_result.stderr.strip() or check_result.stdout.strip() or "Unknown AppleScript error"
+            raise RuntimeError(
+                "Could not send the command to Codex. Make sure Codex is open and your "
+                "terminal has Accessibility permission.\n"
+                f"Manual fallback prompt:\n{prompt}\n"
+                f"Details: {detail}"
+            )
 
-    subprocess.run(["pbcopy"], input=prompt, text=True, check=True)
+    try:
+        subprocess.run(["pbcopy"], input=prompt, text=True, check=True)
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(
+            "Could not copy the command to the clipboard.\n"
+            f"Manual fallback prompt:\n{prompt}\n"
+            f"Details: {exc}"
+        ) from exc
 
     print("ACTIVATING_CODEX", flush=True)
     activate_script = f"""
 tell application {app_literal} to activate
-delay 0.8
+delay 0.6
+tell application "System Events"
+    if exists process {app_literal} then set frontmost of process {app_literal} to true
+end tell
+delay 0.4
 """
     run_osascript(activate_script, prompt)
 
@@ -160,6 +195,58 @@ end tell
 """
     run_osascript(send_script, prompt)
     print("DONE", flush=True)
+
+
+def restore_target(prompt: str, app_name: str, app_literal: str, *, hands_free: bool) -> None:
+    if hands_free:
+        print("RESTORING_TARGET_WINDOW", flush=True)
+
+    open_result = subprocess.run(["open", "-a", app_name], capture_output=True, text=True)
+    if open_result.returncode != 0:
+        detail = open_result.stderr.strip() or open_result.stdout.strip() or "Unknown open -a error"
+        print(
+            "WARNING: could not open target app before restore; continuing with AppleScript restore attempt.\n"
+            f"Manual fallback prompt:\n{prompt}\n"
+            f"Details: {detail}",
+            flush=True,
+        )
+
+    restore_script = f"""
+tell application {app_literal}
+    launch
+    reopen
+    activate
+end tell
+delay 0.8
+tell application "System Events"
+    if exists process {app_literal} then
+        tell process {app_literal}
+            set frontmost to true
+            try
+                repeat with targetWindow in windows
+                    try
+                        set value of attribute "AXMinimized" of targetWindow to false
+                    end try
+                end repeat
+            end try
+        end tell
+    else
+        error { _applescript_string(f"{app_name} process is not running after launch") }
+    end if
+end tell
+delay 0.8
+"""
+    result = subprocess.run(["osascript", "-e", restore_script], capture_output=True, text=True)
+    if result.returncode == 0:
+        return
+
+    detail = result.stderr.strip() or result.stdout.strip() or "Unknown AppleScript error"
+    print(
+        "WARNING: target window restore failed; continuing with activate/paste attempt.\n"
+        f"Manual fallback prompt:\n{prompt}\n"
+        f"Details: {detail}",
+        flush=True,
+    )
 
 
 def run_osascript(script: str, prompt: str) -> None:
@@ -229,6 +316,11 @@ def parse_args() -> argparse.Namespace:
         default="paste-enter",
         help="How to submit after pasting. Default: paste-enter",
     )
+    parser.add_argument(
+        "--restore-target-window",
+        action="store_true",
+        help="Try to open, activate, and unminimize the target app before pasting.",
+    )
     parser.add_argument("--app-name", default="Codex", help="macOS app name to focus. Default: Codex")
     args = parser.parse_args()
     if args.paste_only:
@@ -243,6 +335,7 @@ def main() -> None:
     VoiceRequestHandler.confirm_before_send = args.confirm_before_send
     VoiceRequestHandler.app_name = args.app_name
     VoiceRequestHandler.send_mode = args.send_mode
+    VoiceRequestHandler.restore_target_window = args.restore_target_window
 
     server = ThreadingHTTPServer((args.host, args.port), VoiceRequestHandler)
     url = f"http://{args.host}:{args.port}"

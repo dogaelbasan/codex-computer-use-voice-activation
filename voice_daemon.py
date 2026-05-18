@@ -134,6 +134,12 @@ def beep(enabled: bool) -> None:
         print("\a", end="", flush=True)
 
 
+def idle_status(args: argparse.Namespace) -> str:
+    if args.hands_free:
+        return "IDLE: listening in background for wake word"
+    return "IDLE: listening for wake word"
+
+
 def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
     if event.kind == "RECORDING":
         beep(not args.no_beep)
@@ -142,7 +148,7 @@ def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
 
     if event.kind in {"DONE", "ERROR"}:
         print(event.message, flush=True)
-        print("IDLE: listening for wake word", flush=True)
+        print(idle_status(args), flush=True)
         return
 
     if event.kind != "COMMAND":
@@ -151,7 +157,7 @@ def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
     command = event.command.strip()
     if not command:
         print("DONE: ignored empty command", flush=True)
-        print("IDLE: listening for wake word", flush=True)
+        print(idle_status(args), flush=True)
         return
 
     prompt = build_codex_prompt(command)
@@ -162,11 +168,11 @@ def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
             f"{blocked_reason}.\nManual fallback prompt:\n{prompt}",
             flush=True,
         )
-        print("IDLE: listening for wake word", flush=True)
+        print(idle_status(args), flush=True)
         return
 
     submitting_message = (
-        "SUBMITTING: sending to Codex hands-free" if args.hands_free else event.message
+        "SUBMITTING: restoring Codex and sending prompt" if args.hands_free else event.message
     )
     print(submitting_message, flush=True)
     try:
@@ -176,6 +182,8 @@ def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
             confirm_before_send=args.confirm_before_send,
             app_name=args.app_name,
             send_mode=args.send_mode,
+            restore_target_window=args.restore_target_window,
+            hands_free=args.hands_free,
         )
     except (KeyboardInterrupt, EOFError):
         print("\nERROR: send cancelled", flush=True)
@@ -190,7 +198,7 @@ def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
         else:
             print("DONE: command submitted", flush=True)
     finally:
-        print("IDLE: listening for wake word", flush=True)
+        print(idle_status(args), flush=True)
 
 
 def transcribe_audio(recognizer: object, audio: object, engine: str, language: str) -> str:
@@ -237,12 +245,12 @@ def run_microphone_loop(args: argparse.Namespace) -> None:
     state = VoiceStateMachine(record_timeout=args.record_timeout)
     recognizer = sr.Recognizer()
 
-    print("IDLE: listening for wake word", flush=True)
+    print(idle_status(args), flush=True)
     with sr.Microphone(device_index=args.device_index) as source:
         if args.ambient_duration > 0:
             print("Calibrating microphone noise level...", flush=True)
             recognizer.adjust_for_ambient_noise(source, duration=args.ambient_duration)
-            print("IDLE: listening for wake word", flush=True)
+            print(idle_status(args), flush=True)
 
         while True:
             timeout = state.check_timeout()
@@ -273,7 +281,7 @@ def run_microphone_loop(args: argparse.Namespace) -> None:
 
 def run_once_text(args: argparse.Namespace) -> None:
     state = VoiceStateMachine(record_timeout=args.record_timeout)
-    print("IDLE: listening for wake word", flush=True)
+    print(idle_status(args), flush=True)
     event = state.process_transcript(args.once_text, now=0.0)
     if event is not None:
         handle_event(event, args)
@@ -311,6 +319,18 @@ def parse_args() -> argparse.Namespace:
         default="paste-enter",
         help="How to submit after pasting. Default: paste-enter",
     )
+    parser.add_argument(
+        "--restore-target-window",
+        action="store_true",
+        default=None,
+        help="Try to open, activate, and unminimize Codex before pasting.",
+    )
+    parser.add_argument(
+        "--no-restore-target-window",
+        action="store_false",
+        dest="restore_target_window",
+        help="Disable target app restore before pasting.",
+    )
     parser.add_argument("--app-name", default="Codex", help="macOS app name to focus. Default: Codex")
     parser.add_argument("--engine", choices=("auto", "google", "sphinx", "whisper"), default="auto")
     parser.add_argument("--language", default="en-US", help="Speech recognition language. Default: en-US")
@@ -337,6 +357,8 @@ def parse_args() -> argparse.Namespace:
         args.send_mode = args.hands_free_send_mode
     elif args.paste_only:
         args.send_mode = "paste-only"
+    if args.restore_target_window is None:
+        args.restore_target_window = args.hands_free
     return args
 
 
