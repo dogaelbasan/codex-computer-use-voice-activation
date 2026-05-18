@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Environment / secrets
+.env
+.env.*
+*.pem
+*.key
+*.crt
+
+# macOS
+.DS_Store
+
+# Logs / temp
+*.log
+tmp/
+temp/
+.cache/
+
+# Audio / transcripts
+*.wav
+*.mp3
+*.m4a
+*.aiff
+*.flac
+recordings/
+transcripts/
+
+# IDE
+.vscode/
+.idea/

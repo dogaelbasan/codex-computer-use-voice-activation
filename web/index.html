@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Codex Voice Activation Debug UI</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #101114;
+        --panel: #1b1d22;
+        --panel-2: #24272e;
+        --text: #f4f5f7;
+        --muted: #a9afbb;
+        --accent: #61d394;
+        --accent-2: #8ab4ff;
+        --danger: #ff7d7d;
+        --border: #383d47;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family:
+          Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        display: grid;
+        place-items: center;
+        padding: 24px;
+      }
+
+      main {
+        width: min(760px, 100%);
+        display: grid;
+        gap: 18px;
+      }
+
+      header {
+        display: grid;
+        gap: 8px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 32px;
+        line-height: 1.1;
+        font-weight: 740;
+      }
+
+      p {
+        margin: 0;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+
+      .panel {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--panel);
+        padding: 18px;
+      }
+
+      .controls {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      button {
+        appearance: none;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px 14px;
+        font: inherit;
+        font-weight: 650;
+        color: var(--text);
+        background: var(--panel-2);
+        cursor: pointer;
+      }
+
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #07130c;
+      }
+
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+
+      .status {
+        display: grid;
+        grid-template-columns: 14px 1fr;
+        gap: 10px;
+        align-items: center;
+        font-weight: 700;
+      }
+
+      .dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        background: var(--muted);
+      }
+
+      .dot.listening {
+        background: var(--accent-2);
+      }
+
+      .dot.recording {
+        background: var(--accent);
+        box-shadow: 0 0 0 6px rgb(97 211 148 / 16%);
+      }
+
+      .dot.error {
+        background: var(--danger);
+      }
+
+      .transcript {
+        min-height: 150px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        line-height: 1.55;
+      }
+
+      .label {
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0;
+        text-transform: uppercase;
+        margin-bottom: 8px;
+      }
+
+      code {
+        color: var(--accent);
+      }
+
+      @media (max-width: 520px) {
+        h1 {
+          font-size: 26px;
+        }
+
+        button {
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Codex Voice Activation Debug UI</h1>
+        <p>
+          Browser speech test page only. For normal use, run <code>python3 voice_daemon.py</code>.
+        </p>
+      </header>
+
+      <section class="panel">
+        <div class="controls">
+          <button id="start" class="primary">Start listening</button>
+          <button id="stop" disabled>Stop</button>
+          <button id="clear">Clear</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="status">
+          <span id="dot" class="dot"></span>
+          <span id="status">Idle</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="label">Captured command</div>
+        <div id="captured" class="transcript"></div>
+      </section>
+
+      <section class="panel">
+        <div class="label">Live speech</div>
+        <div id="live" class="transcript"></div>
+      </section>
+    </main>
+
+    <script>
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const startButton = document.querySelector("#start");
+      const stopButton = document.querySelector("#stop");
+      const clearButton = document.querySelector("#clear");
+      const statusNode = document.querySelector("#status");
+      const dot = document.querySelector("#dot");
+      const capturedNode = document.querySelector("#captured");
+      const liveNode = document.querySelector("#live");
+
+      let recognition;
+      let shouldListen = false;
+      let recording = false;
+      let captured = "";
+      let submitting = false;
+
+      function normalize(text) {
+        return text
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N}\s']/gu, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      }
+
+      function splitAtWord(text, word) {
+        const normalized = normalize(text);
+        const words = normalized.split(" ").filter(Boolean);
+        const index = words.indexOf(word);
+        if (index === -1) return null;
+        return {
+          before: words.slice(0, index).join(" "),
+          after: words.slice(index + 1).join(" "),
+        };
+      }
+
+      function setStatus(label, state = "idle") {
+        statusNode.textContent = label;
+        dot.className = `dot ${state}`;
+      }
+
+      function render() {
+        capturedNode.textContent = captured.trim();
+      }
+
+      function appendCaptured(text) {
+        const clean = normalize(text);
+        if (!clean) return;
+        captured = `${captured} ${clean}`.trim();
+        render();
+      }
+
+      async function submitCommand() {
+        const command = captured.trim();
+        if (!command || submitting) return;
+        submitting = true;
+        setStatus("Submitting to Codex", "recording");
+
+        try {
+          const response = await fetch("/submit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ command }),
+          });
+          const body = await response.json();
+          if (!response.ok || !body.ok) throw new Error(body.error || "Submit failed");
+          setStatus(body.dryRun ? "Dry run captured" : "Sent to Codex", "listening");
+          captured = "";
+          render();
+        } catch (error) {
+          setStatus(error.message, "error");
+        } finally {
+          recording = false;
+          submitting = false;
+        }
+      }
+
+      function handleFinalTranscript(text) {
+        liveNode.textContent = text;
+
+        if (!recording) {
+          const wake = splitAtWord(text, "codex");
+          if (!wake) return;
+
+          recording = true;
+          captured = "";
+          setStatus("Recording command", "recording");
+
+          const stopInWakeRemainder = splitAtWord(wake.after, "over");
+          if (stopInWakeRemainder) {
+            appendCaptured(stopInWakeRemainder.before);
+            submitCommand();
+            return;
+          }
+
+          appendCaptured(wake.after);
+          return;
+        }
+
+        const stop = splitAtWord(text, "over");
+        if (stop) {
+          appendCaptured(stop.before);
+          submitCommand();
+          return;
+        }
+
+        appendCaptured(text);
+      }
+
+      function createRecognition() {
+        const next = new SpeechRecognition();
+        next.continuous = true;
+        next.interimResults = true;
+        next.lang = navigator.language || "en-US";
+
+        next.onresult = (event) => {
+          let interim = "";
+          for (let index = event.resultIndex; index < event.results.length; index += 1) {
+            const transcript = event.results[index][0].transcript;
+            if (event.results[index].isFinal) {
+              handleFinalTranscript(transcript);
+            } else {
+              interim += transcript;
+            }
+          }
+          if (interim) liveNode.textContent = interim;
+        };
+
+        next.onerror = (event) => {
+          setStatus(`Speech error: ${event.error}`, "error");
+        };
+
+        next.onend = () => {
+          if (shouldListen) {
+            try {
+              next.start();
+            } catch {
+              setTimeout(() => next.start(), 300);
+            }
+          } else {
+            setStatus("Idle");
+          }
+        };
+
+        return next;
+      }
+
+      if (!SpeechRecognition) {
+        setStatus("This browser does not support Web Speech recognition", "error");
+        startButton.disabled = true;
+      } else {
+        recognition = createRecognition();
+      }
+
+      startButton.addEventListener("click", () => {
+        shouldListen = true;
+        startButton.disabled = true;
+        stopButton.disabled = false;
+        setStatus("Listening for codex", "listening");
+        recognition.start();
+      });
+
+      stopButton.addEventListener("click", () => {
+        shouldListen = false;
+        recording = false;
+        startButton.disabled = false;
+        stopButton.disabled = true;
+        recognition.stop();
+      });
+
+      clearButton.addEventListener("click", () => {
+        captured = "";
+        liveNode.textContent = "";
+        render();
+      });
+    </script>
+  </body>
+</html>

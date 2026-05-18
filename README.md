@@ -1,0 +1,124 @@
+# Codex Voice Activation
+
+This is a local macOS voice listener for sending commands to the active Codex desktop app/thread.
+
+The browser-button prototype is now only a debug UI. The primary workflow is:
+
+```bash
+python3 voice_daemon.py
+```
+
+The daemon continuously listens for `codex`, records until it hears `over`, then submits the captured command to Codex with this required prefix:
+
+```text
+@Computer Use computer use to complete this task:
+```
+
+Example:
+
+```text
+Spoken:    codex open Chrome and search for latest OpenAI Codex docs over
+Submitted: @Computer Use computer use to complete this task: open chrome and search for latest openai codex docs
+```
+
+## Requirements
+
+- macOS
+- Python 3.9+
+- Codex desktop app running
+- Codex Computer Use plugin installed
+- `speech_recognition` plus a microphone backend for native listening
+- Microphone permission for Terminal/Python
+- Accessibility permission for Terminal/Python so it can paste into Codex
+- Screen Recording and Accessibility permissions for Codex itself, so Computer Use can operate the Mac
+
+Install the Python microphone dependencies if needed:
+
+```bash
+python3 -m pip install SpeechRecognition PyAudio
+```
+
+`voice_daemon.py --engine auto` prefers local Whisper or PocketSphinx if those packages are installed, then falls back to SpeechRecognition's Google recognizer. No API keys or secrets are stored by this project.
+
+## Run
+
+```bash
+python3 voice_daemon.py
+```
+
+Useful modes:
+
+```bash
+python3 voice_daemon.py --dry-run
+python3 voice_daemon.py --confirm-before-send
+python3 voice_daemon.py --dry-run --once-text "codex open notes and create a note called shopping list over"
+```
+
+Console states:
+
+- `IDLE: listening for wake word`
+- `RECORDING: capturing command until "over"`
+- `SUBMITTING: sending to Codex`
+- `DONE` / `ERROR`
+
+## Safety
+
+Use `--dry-run` to see the final Codex prompt without sending it.
+
+Use `--confirm-before-send` when running from a terminal if you want to press Enter before each command is sent.
+
+The daemon refuses to automatically submit commands that appear to involve passwords, secrets, payments, purchases, or destructive system/file actions. It prints a manual fallback prompt instead.
+
+## What This Tool Can And Cannot Do
+
+This tool does not programmatically toggle Codex's internal Computer Use button or automate Codex's own Computer Use UI. It asks Codex to use Computer Use by submitting an `@Computer Use computer use...` prompt into the active thread.
+
+Codex must already be open. If Codex cannot be focused, the daemon prints the full manual fallback prompt.
+
+## Optional LaunchAgent
+
+A template is included at:
+
+```text
+launchagents/com.codex.voice-daemon.plist.template
+```
+
+Install it for login startup:
+
+```bash
+mkdir -p ~/Library/LaunchAgents
+cp launchagents/com.codex.voice-daemon.plist.template ~/Library/LaunchAgents/com.codex.voice-daemon.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.codex.voice-daemon.plist
+launchctl enable gui/$(id -u)/com.codex.voice-daemon
+```
+
+Logs:
+
+```text
+/tmp/codex-voice-daemon.log
+/tmp/codex-voice-daemon.err
+```
+
+For initial permission setup, run `python3 voice_daemon.py --confirm-before-send` from Terminal first. LaunchAgents do not provide an interactive terminal for confirmation prompts.
+
+## Browser Debug UI
+
+The old browser workflow is still available for debugging:
+
+```bash
+python3 server.py --dry-run
+```
+
+Then open:
+
+```text
+http://127.0.0.1:8765
+```
+
+Click **Start listening** and say:
+
+```text
+codex open Notes and create a note called shopping list over
+```
+
+The browser page should not be required for the normal workflow.
