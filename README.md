@@ -46,6 +46,22 @@ python3 -m pip install SpeechRecognition PyAudio
 python3 voice_daemon.py
 ```
 
+## Hands-free usage
+
+Run the daemon once, then say `codex ... over` without touching the keyboard or mouse:
+
+```bash
+python3 voice_daemon.py --hands-free
+python3 voice_daemon.py --hands-free --hands-free-send-mode paste-cmd-enter
+```
+
+Hands-free mode activates Codex, pastes the final `@Computer Use computer use...` prompt, and submits it automatically. It requires:
+
+- Codex app open
+- Correct Codex thread open
+- Terminal Accessibility permission
+- Codex Computer Use permissions already configured
+
 Useful modes:
 
 ```bash
@@ -61,7 +77,9 @@ Console states:
 
 - `IDLE: listening for wake word`
 - `RECORDING: capturing command until "over"`
+- `SUBMITTING: sending to Codex hands-free`
 - `SUBMITTING: sending to Codex`
+- `DONE: command submitted`
 - `DONE` / `ERROR`
 
 ## Safety
@@ -87,6 +105,8 @@ A template is included at:
 ```text
 launchagents/com.codex.voice-daemon.plist.template
 ```
+
+The template starts `voice_daemon.py --hands-free` at login.
 
 Install it for login startup:
 

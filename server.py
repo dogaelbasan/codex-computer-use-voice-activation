@@ -124,21 +124,45 @@ end tell
 
     subprocess.run(["pbcopy"], input=prompt, text=True, check=True)
 
-    send_lines = ""
-    if send_mode == "paste-enter":
-        send_lines = "    key code 36\n"
-    elif send_mode == "paste-cmd-enter":
-        send_lines = "    key code 36 using command down\n"
-
-    script = f"""
+    print("ACTIVATING_CODEX", flush=True)
+    activate_script = f"""
 tell application {app_literal} to activate
-delay 0.6
+delay 0.8
+"""
+    run_osascript(activate_script, prompt)
+
+    print("PASTING_PROMPT", flush=True)
+    paste_script = """
 tell application "System Events"
     keystroke "v" using command down
     delay 0.3
-{send_lines.rstrip()}
 end tell
 """
+    run_osascript(paste_script, prompt)
+
+    if send_mode == "paste-only":
+        print("DONE", flush=True)
+        return
+
+    print("SENDING_PROMPT", flush=True)
+    send_script = """
+tell application "System Events"
+    key code 36
+    delay 0.2
+end tell
+"""
+    if send_mode == "paste-cmd-enter":
+        send_script = """
+tell application "System Events"
+    key code 36 using command down
+    delay 0.2
+end tell
+"""
+    run_osascript(send_script, prompt)
+    print("DONE", flush=True)
+
+
+def run_osascript(script: str, prompt: str) -> None:
     result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or "Unknown AppleScript error"

@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
-from server import build_codex_prompt, submit_to_codex
+from server import SEND_MODES, build_codex_prompt, submit_to_codex
 
 
 WAKE_WORD = "codex"
@@ -165,7 +165,10 @@ def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
         print("IDLE: listening for wake word", flush=True)
         return
 
-    print(event.message, flush=True)
+    submitting_message = (
+        "SUBMITTING: sending to Codex hands-free" if args.hands_free else event.message
+    )
+    print(submitting_message, flush=True)
     try:
         submit_to_codex(
             prompt,
@@ -280,6 +283,17 @@ def run_once_text(args: argparse.Namespace) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Native Codex voice activation daemon.")
+    parser.add_argument(
+        "--hands-free",
+        action="store_true",
+        help="Run with automatic Codex paste and submit: no dry-run, no confirmation.",
+    )
+    parser.add_argument(
+        "--hands-free-send-mode",
+        choices=("paste-enter", "paste-cmd-enter"),
+        default="paste-enter",
+        help="Send mode used by --hands-free. Default: paste-enter",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Print the Codex prompt without sending it.")
     parser.add_argument(
         "--confirm-before-send",
@@ -293,7 +307,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--send-mode",
-        choices=("paste-only", "paste-enter", "paste-cmd-enter"),
+        choices=SEND_MODES,
         default="paste-enter",
         help="How to submit after pasting. Default: paste-enter",
     )
@@ -317,7 +331,11 @@ def parse_args() -> argparse.Namespace:
         help="Process a supplied transcript once for dry-run testing without the microphone.",
     )
     args = parser.parse_args()
-    if args.paste_only:
+    if args.hands_free:
+        args.dry_run = False
+        args.confirm_before_send = False
+        args.send_mode = args.hands_free_send_mode
+    elif args.paste_only:
         args.send_mode = "paste-only"
     return args
 

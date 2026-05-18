@@ -10,6 +10,7 @@
   <array>
     <string>/usr/bin/python3</string>
     <string>/ABSOLUTE/PATH/TO/heycodex/voice_daemon.py</string>
+    <string>--hands-free</string>
   </array>
 
   <key>WorkingDirectory</key>
