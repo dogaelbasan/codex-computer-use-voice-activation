@@ -52,6 +52,9 @@ Useful modes:
 python3 voice_daemon.py --dry-run
 python3 voice_daemon.py --confirm-before-send
 python3 voice_daemon.py --dry-run --once-text "codex open notes and create a note called shopping list over"
+python3 voice_daemon.py --paste-only --once-text "codex open Notes and create a note called paste only test over"
+python3 voice_daemon.py --send-mode paste-enter
+python3 voice_daemon.py --send-mode paste-cmd-enter
 ```
 
 Console states:
@@ -66,6 +69,8 @@ Console states:
 Use `--dry-run` to see the final Codex prompt without sending it.
 
 Use `--confirm-before-send` when running from a terminal if you want to press Enter before each command is sent.
+
+Use `--paste-only` or `--send-mode paste-only` if you want the helper to focus Codex and paste the final prompt without pressing Enter. The default mode is `paste-enter`; `paste-cmd-enter` is available for Codex input fields that require Command+Enter to send.
 
 The daemon refuses to automatically submit commands that appear to involve passwords, secrets, payments, purchases, or destructive system/file actions. It prints a manual fallback prompt instead.
 

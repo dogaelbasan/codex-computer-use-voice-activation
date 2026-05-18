@@ -172,6 +172,7 @@ def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
             dry_run=args.dry_run,
             confirm_before_send=args.confirm_before_send,
             app_name=args.app_name,
+            send_mode=args.send_mode,
         )
     except (KeyboardInterrupt, EOFError):
         print("\nERROR: send cancelled", flush=True)
@@ -179,7 +180,12 @@ def handle_event(event: StateEvent, args: argparse.Namespace) -> None:
         print(f"ERROR: {exc}", flush=True)
     else:
         beep(not args.no_beep)
-        print("DONE: command submitted" if not args.dry_run else "DONE: dry run complete", flush=True)
+        if args.dry_run:
+            print("DONE: dry run complete", flush=True)
+        elif args.send_mode == "paste-only":
+            print("DONE: prompt pasted", flush=True)
+        else:
+            print("DONE: command submitted", flush=True)
     finally:
         print("IDLE: listening for wake word", flush=True)
 
@@ -280,6 +286,17 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Require pressing Enter before pasting and sending to Codex.",
     )
+    parser.add_argument(
+        "--paste-only",
+        action="store_true",
+        help="Activate Codex and paste the prompt without pressing Enter.",
+    )
+    parser.add_argument(
+        "--send-mode",
+        choices=("paste-only", "paste-enter", "paste-cmd-enter"),
+        default="paste-enter",
+        help="How to submit after pasting. Default: paste-enter",
+    )
     parser.add_argument("--app-name", default="Codex", help="macOS app name to focus. Default: Codex")
     parser.add_argument("--engine", choices=("auto", "google", "sphinx", "whisper"), default="auto")
     parser.add_argument("--language", default="en-US", help="Speech recognition language. Default: en-US")
@@ -299,7 +316,10 @@ def parse_args() -> argparse.Namespace:
         default="",
         help="Process a supplied transcript once for dry-run testing without the microphone.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.paste_only:
+        args.send_mode = "paste-only"
+    return args
 
 
 def main() -> None:

@@ -14,6 +14,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent
 WEB_ROOT = ROOT / "web"
 COMPUTER_USE_PREFIX = "@Computer Use computer use to complete this task: "
+SEND_MODES = ("paste-only", "paste-enter", "paste-cmd-enter")
 
 
 class VoiceRequestHandler(SimpleHTTPRequestHandler):
@@ -21,6 +22,7 @@ class VoiceRequestHandler(SimpleHTTPRequestHandler):
     prefix = COMPUTER_USE_PREFIX
     confirm_before_send = False
     app_name = "Codex"
+    send_mode = "paste-enter"
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
@@ -45,16 +47,17 @@ class VoiceRequestHandler(SimpleHTTPRequestHandler):
         prompt = build_codex_prompt(command, self.prefix)
         print(f"\nCaptured command:\n{command}\n", flush=True)
 
-        if not self.dry_run:
-            try:
-                submit_to_codex(
-                    prompt,
-                    confirm_before_send=self.confirm_before_send,
-                    app_name=self.app_name,
-                )
-            except RuntimeError as exc:
-                self._send_json({"ok": False, "error": str(exc)}, status=500)
-                return
+        try:
+            submit_to_codex(
+                prompt,
+                dry_run=self.dry_run,
+                confirm_before_send=self.confirm_before_send,
+                app_name=self.app_name,
+                send_mode=self.send_mode,
+            )
+        except RuntimeError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=500)
+            return
 
         self._send_json({"ok": True, "dryRun": self.dry_run, "command": command})
 
@@ -78,21 +81,30 @@ def submit_to_codex(
     dry_run: bool = False,
     confirm_before_send: bool = False,
     app_name: str = "Codex",
+    send_mode: str = "paste-enter",
 ) -> None:
     """Submit a prompt to Codex, or print it in dry-run mode."""
+    validate_send_mode(send_mode)
+    print_submission_summary(
+        prompt,
+        app_name=app_name,
+        send_mode=send_mode,
+        dry_run=dry_run,
+        confirm_before_send=confirm_before_send,
+    )
+
     if dry_run:
-        print(f"DRY RUN prompt:\n{prompt}", flush=True)
         return
 
     if confirm_before_send:
-        print(f"Ready to send to {app_name}:\n{prompt}", flush=True)
         input("Press Enter to send, or Ctrl-C to cancel. ")
 
-    send_to_codex(prompt, app_name=app_name)
+    send_to_codex(prompt, app_name=app_name, send_mode=send_mode)
 
 
-def send_to_codex(prompt: str, *, app_name: str = "Codex") -> None:
-    """Paste a prompt into the Codex app and press Return."""
+def send_to_codex(prompt: str, *, app_name: str = "Codex", send_mode: str = "paste-enter") -> None:
+    """Paste a prompt into the Codex app and optionally send it."""
+    validate_send_mode(send_mode)
     app_literal = _applescript_string(app_name)
     not_running_literal = _applescript_string(f"{app_name} is not running")
     check_script = f"""
@@ -112,13 +124,19 @@ end tell
 
     subprocess.run(["pbcopy"], input=prompt, text=True, check=True)
 
+    send_lines = ""
+    if send_mode == "paste-enter":
+        send_lines = "    key code 36\n"
+    elif send_mode == "paste-cmd-enter":
+        send_lines = "    key code 36 using command down\n"
+
     script = f"""
 tell application {app_literal} to activate
-delay 0.4
+delay 0.6
 tell application "System Events"
     keystroke "v" using command down
-    delay 0.1
-    key code 36
+    delay 0.3
+{send_lines.rstrip()}
 end tell
 """
     result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
@@ -137,6 +155,30 @@ def _applescript_string(value: str) -> str:
     return f'"{escaped}"'
 
 
+def validate_send_mode(send_mode: str) -> None:
+    if send_mode not in SEND_MODES:
+        raise RuntimeError(f"Unsupported send mode: {send_mode}")
+
+
+def print_submission_summary(
+    prompt: str,
+    *,
+    app_name: str,
+    send_mode: str,
+    dry_run: bool,
+    confirm_before_send: bool,
+) -> None:
+    print(
+        "\nSubmission details:"
+        f"\nTarget app: {app_name}"
+        f"\nFinal prompt: {prompt}"
+        f"\nSend mode: {send_mode}"
+        f"\nDry run: {str(dry_run).lower()}"
+        f"\nConfirmation: {str(confirm_before_send).lower()}",
+        flush=True,
+    )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Voice activation bridge for Codex Computer Use.")
     parser.add_argument("--host", default="127.0.0.1", help="Host to bind. Default: 127.0.0.1")
@@ -152,8 +194,22 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Require pressing Enter in the terminal before sending to Codex.",
     )
+    parser.add_argument(
+        "--paste-only",
+        action="store_true",
+        help="Activate Codex and paste the prompt without pressing Enter.",
+    )
+    parser.add_argument(
+        "--send-mode",
+        choices=SEND_MODES,
+        default="paste-enter",
+        help="How to submit after pasting. Default: paste-enter",
+    )
     parser.add_argument("--app-name", default="Codex", help="macOS app name to focus. Default: Codex")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.paste_only:
+        args.send_mode = "paste-only"
+    return args
 
 
 def main() -> None:
@@ -162,6 +218,7 @@ def main() -> None:
     VoiceRequestHandler.prefix = args.prefix
     VoiceRequestHandler.confirm_before_send = args.confirm_before_send
     VoiceRequestHandler.app_name = args.app_name
+    VoiceRequestHandler.send_mode = args.send_mode
 
     server = ThreadingHTTPServer((args.host, args.port), VoiceRequestHandler)
     url = f"http://{args.host}:{args.port}"
